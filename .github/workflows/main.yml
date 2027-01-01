@@ -1,4 +1,4 @@
-name: Build FinPulse Hub v2.4 APK
+name: Build FinPulse Hub APK (Auto-Versioned)
 
 on:
   workflow_dispatch:
@@ -23,20 +23,27 @@ jobs:
             PJ=$(find . -maxdepth 4 -name "package.json" -not -path "./node_modules/*" | head -n 1)
             if [ -n "$PJ" ]; then
               DIR=$(dirname "$PJ")
-              echo "Copying project from $DIR to root..."
               cp -rf "$DIR"/* .
             else
-              echo "ERROR: No .zip or package.json found in Finpulsehub repo!"
-              find . -maxdepth 3 -not -path "./.git/*"
               exit 1
             fi
           fi
-          ls -la
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Read App Version
+        id: ver
+        run: |
+          RAW_VER=$(node -p "require('./package.json').version")
+          SHORT_VER=$(node -p "const p=require('./package.json').version.split('.'); p[2]==='0'?p[0]+'.'+p[1]:p.join('.')")
+          CODE=$(node -p "const p=require('./package.json').version.split('.').map(Number); p[0]*10+p[1]")
+          echo "raw=$RAW_VER" >> $GITHUB_OUTPUT
+          echo "short=$SHORT_VER" >> $GITHUB_OUTPUT
+          echo "code=$CODE" >> $GITHUB_OUTPUT
+          echo "Building FinPulse Hub v$SHORT_VER (versionCode=$CODE)"
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -45,18 +52,26 @@ jobs:
           java-version: '17'
 
       - name: Accept pre-installed Android SDK licenses
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Add Android platform
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+
+      - name: Enable Biometric Permission & Set App Version
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "USE_BIOMETRIC" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n    <application|' "$MANIFEST"
+          fi
+          GRADLE="android/app/build.gradle"
+          sed -i 's/versionCode [0-9]*/versionCode ${{ steps.ver.outputs.code }}/' "$GRADLE"
+          sed -i 's/versionName "[^"]*"/versionName "${{ steps.ver.outputs.short }}"/' "$GRADLE"
 
       - name: Copy FinPulse Hub launcher icons
         run: |
@@ -70,17 +85,19 @@ jobs:
       - name: Sync Capacitor Android
         run: npx cap sync android
 
-      - name: Build Debug APK
+      - name: Build Versioned Debug APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
           cd ..
-          cp android/app/build/outputs/apk/debug/app-debug.apk finpulse-hub-v2.4.apk
+          APK_NAME="FinPulse-Hub-v${{ steps.ver.outputs.short }}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
+          echo "Created $APK_NAME"
 
       - name: Save APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: finpulse-hub-apk-v2.4
-          path: finpulse-hub-v2.4.apk
+          name: FinPulse-Hub-v${{ steps.ver.outputs.short }}
+          path: FinPulse-Hub-v${{ steps.ver.outputs.short }}.apk
           retention-days: 30
