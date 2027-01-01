@@ -13,13 +13,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Unpack kit zip if uploaded as a single file
+      - name: Find and unpack kit zip
         run: |
-          shopt -s nullglob
-          for z in *.zip; do
+          find . -maxdepth 4 -name "*.zip" -not -path "./.git/*" | while read -r z; do
             echo "Extracting $z..."
             unzip -o "$z"
           done
+          if [ ! -f "package.json" ]; then
+            PJ=$(find . -maxdepth 4 -name "package.json" -not -path "./node_modules/*" | head -n 1)
+            if [ -n "$PJ" ]; then
+              DIR=$(dirname "$PJ")
+              echo "Copying project from $DIR to root..."
+              cp -rf "$DIR"/* .
+            else
+              echo "ERROR: No .zip or package.json found in Finpulsehub repo!"
+              find . -maxdepth 3 -not -path "./.git/*"
+              exit 1
+            fi
+          fi
+          ls -la
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
